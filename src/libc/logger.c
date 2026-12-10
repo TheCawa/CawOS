@@ -20,8 +20,8 @@ static const unsigned char LOG_COLORS[] = {
 
 static const char* LOG_LEVEL_STR[] = {
     [LOG_DEBUG] = "DEBUG",
-    [LOG_INFO]  = "INFO ",
-    [LOG_WARN]  = "WARN ",
+    [LOG_INFO]  = "INFO",
+    [LOG_WARN]  = "WARN",
     [LOG_ERROR] = "ERROR",
     [LOG_FATAL] = "FATAL"
 };
@@ -100,33 +100,5 @@ void log_print(log_level_t level, const char* module, const char* fmt, ...) {
             log_screen_row = max_rows - 1;
         }
         print_line_scroll(buffer, 0, &log_screen_row, color);
-    }
-}
-
-void log_dump_hex(log_level_t level, const char* module, const void* data, uint32_t len) {
-    if (level < min_level) return;
-    const uint8_t* bytes = (const uint8_t*)data;
-    char line[80];
-    for (uint32_t off = 0; off < len; off += 16) {
-        int pos = 0;
-        snprintf(line + pos, sizeof(line) - pos, "%08x: ", off);
-        pos = strlen(line);
-        for (int j = 0; j < 16 && (off + j) < len; j++) {
-            snprintf(line + pos, sizeof(line) - pos, "%02x ", bytes[off + j]);
-            pos += 3;
-        }
-        for (int j = (len - off < 16) ? (int)(len - off) : 16; j < 16; j++) {
-            snprintf(line + pos, sizeof(line) - pos, "   ");
-            pos += 3;
-        }
-        snprintf(line + pos, sizeof(line) - pos, " |");
-        pos = strlen(line);
-        for (int j = 0; j < 16 && (off + j) < len; j++) {
-            uint8_t c = bytes[off + j];
-            line[pos++] = (c >= 0x20 && c <= 0x7E) ? c : '.';
-        }
-        line[pos++] = '|';
-        line[pos] = '\0';
-        log_print(level, module, "%s", line);
     }
 }

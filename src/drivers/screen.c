@@ -6,12 +6,19 @@
 #include "libc/timer.h"
 #include "libc/font.h"
 #include "kernel/memory.h"
+#include "libc/cpuid.h"
 
 #define VGA_MEMORY ((char*)0xb8000)
 #define SCREEN_WIDTH 80
 #define SCREEN_HEIGHT 25
 #define LOGO_OFFSET_X 6
 #define CURSOR_BLINK_MS 500
+#define IA32_MTRR_DEF_TYPE  0x2FF
+#define IA32_MTRR_PHYSBASE0 0x200
+#define IA32_MTRR_PHYSMASK0 0x201
+#define IA32_MTRRCAP       0xFE
+#define IA32_MISC_ENABLE   0x1A0
+#define MTRR_TYPE_WC        1
 
 uint8_t* g_framebuffer = 0;
 uint32_t g_width = 0, g_height = 0, g_pitch = 0;
@@ -32,12 +39,6 @@ uint32_t g_scale_num = 1;
 uint32_t g_scale_den = 1;
 uint32_t g_scale_num_y = 1;
 uint32_t g_scale_den_y = 1;
-static const font_t* push_saved_font = NULL;
-static uint32_t push_saved_w, push_saved_h, push_saved_gap;
-static uint32_t push_saved_cols, push_saved_rows;
-static uint32_t push_saved_num, push_saved_den;
-static uint32_t push_saved_num_y, push_saved_den_y;
-static int push_active = 0;
 
 unsigned char current_color = 0x0F;
 static const char spinner_chars[] = {'|', '/', '-', '\\'};
@@ -83,6 +84,7 @@ void screen_init_graphics(uint32_t framebuffer, uint32_t width, uint32_t height,
     cursor_row = -1;
     cursor_col = -1;
     last_cursor_tick = 0;
+    screen_enable_wc();
 }
 
 int screen_get_cols() { return g_cols; }
@@ -92,58 +94,14 @@ static void gfx_flush_char(int col, int row) {
     int x = col * g_char_w;
     int y = row * (g_char_h + g_char_gap_y);
     int h = g_char_h + g_char_gap_y;
+    uint32_t bytes_per_row = g_char_w * (g_bpp / 8);
     for (int dy = 0; dy < h; dy++) {
         uint32_t offset = (y + dy) * g_pitch + x * (g_bpp / 8);
-        volatile uint32_t* dst = (volatile uint32_t*)(g_framebuffer + offset);
-        uint32_t* src = (uint32_t*)(g_shadow + offset);
-        int dwords = (g_char_w * (g_bpp / 8)) / 4;
-        for (int i = 0; i < dwords; i++) {
-            dst[i] = src[i];
-        }
+        memcpy(g_framebuffer + offset, g_shadow + offset, bytes_per_row);
     }
     if (cursor_drawn && row == cursor_row && col == cursor_col) {
         cursor_drawn = 0;
     }
-}
-
-void screen_push_font(font_t* f, uint32_t gap) {
-    if (!g_is_graphics || push_active) return;
-    push_saved_font = font_get_current();
-    push_saved_w = g_char_w; 
-    push_saved_h = g_char_h; 
-    push_saved_gap = g_char_gap_y;
-    push_saved_cols = g_cols; 
-    push_saved_rows = g_rows;
-    push_saved_num = g_scale_num; 
-    push_saved_den = g_scale_den;
-    push_saved_num_y = g_scale_num_y;
-    push_saved_den_y = g_scale_den_y;
-    push_active = 1;
-    font_set_current(f);
-    g_scale_num = 1; 
-    g_scale_den = 1;
-    g_scale_num_y = 1;
-    g_scale_den_y = 1;
-    g_char_w = f->width;
-    g_char_h = f->height;
-    g_char_gap_y = gap;
-    g_cols = g_width / g_char_w;
-    g_rows = g_height / (g_char_h + g_char_gap_y);
-}
-
-void screen_pop_font(void) {
-    if (!push_active) return;
-    font_set_current((font_t*)push_saved_font);
-    g_char_w = push_saved_w; 
-    g_char_h = push_saved_h; 
-    g_char_gap_y = push_saved_gap;
-    g_cols = push_saved_cols; 
-    g_rows = push_saved_rows;
-    g_scale_num = push_saved_num; 
-    g_scale_den = push_saved_den;
-    g_scale_num_y = push_saved_num_y;
-    g_scale_den_y = push_saved_den_y;
-    push_active = 0;
 }
 
 void gfx_putpixel(uint32_t x, uint32_t y, uint32_t color) {
@@ -192,66 +150,97 @@ void screen_flip_rect(int x, int y, int w, int h) {
     }
 }
 
-void gfx_draw_char_ex(char c, int x, int y, uint32_t fg, uint32_t bg,
-                      const font_t* f, uint32_t num, uint32_t den) {
-    if (!g_framebuffer || !f) return;
-    if (den == 0) den = 1;
-    if (num == 0) num = 1;
-    unsigned char uc = (unsigned char)c;
-    if (uc >= f->num_glyphs) uc = '?';
-    const uint8_t* glyph = f->glyphs + (uint32_t)uc * f->height;
-    int dst_h = (int)(((uint32_t)f->height * num + den - 1) / den);
-    int dst_w = (int)(((uint32_t)f->width  * num + den - 1) / den);
-    int up_y = (num >= den);
-    int up_x = (num >= den);
-
-    for (int ty = 0; ty < dst_h; ty++) {
-        uint8_t combined;
-        if (up_y) {
-            int sy = (int)((uint32_t)ty * den / num);
-            if (sy >= (int)f->height) sy = (int)f->height - 1;
-            combined = glyph[sy];
-        } else {
-            int sy0 = (int)((uint32_t)ty * den / num);
-            int sy1 = (int)((((uint32_t)ty + 1) * den + num - 1) / num);
-            if (sy1 <= sy0) sy1 = sy0 + 1;
-            combined = 0;
-            for (int sy = sy0; sy < sy1 && sy < (int)f->height; sy++) combined |= glyph[sy];
-        }
-        for (int tx = 0; tx < dst_w; tx++) {
-            int bit;
-            if (up_x) {
-                int sx = (int)((uint32_t)tx * den / num);
-                if (sx >= (int)f->width) sx = (int)f->width - 1;
-                bit = (combined >> (7 - sx)) & 1;
-            } else {
-                int sx0 = (int)((uint32_t)tx * den / num);
-                int sx1 = (int)((((uint32_t)tx + 1) * den + num - 1) / num);
-                if (sx1 <= sx0) sx1 = sx0 + 1;
-                bit = 0;
-                for (int sx = sx0; sx < sx1 && sx < (int)f->width; sx++) {
-                    if (combined & (0x80 >> sx)) { bit = 1; break; }
-                }
-            }
-            gfx_putpixel(x + tx, y + ty, bit ? fg : bg);
-        }
-    }
-}
-
-void gfx_draw_char_px(char c, int px, int py, uint32_t fg, uint32_t bg,
-                      const font_t* f, uint32_t scale) {
-    gfx_draw_char_ex(c, px, py, fg, bg, f, scale, 1);
-}
-
 static void gfx_draw_char_xy(char c, int x, int y, uint32_t fg, uint32_t bg,
                              const font_t* f,
                              uint32_t num_x, uint32_t den_x,
                              uint32_t num_y, uint32_t den_y);
 
+void gfx_draw_char_px(char c, int px, int py, uint32_t fg, uint32_t bg,
+                      const font_t* f, uint32_t scale) {
+    gfx_draw_char_xy(c, px, py, fg, bg, f, scale, 1, scale, 1);
+}
+
 void gfx_draw_char(char c, int x, int y, uint32_t fg, uint32_t bg) {
     gfx_draw_char_xy(c, x, y, fg, bg, font_get_current(),
                      g_scale_num, g_scale_den,
                      g_scale_num_y, g_scale_den_y);
+}
+
+static uint32_t round_up_pow2(uint32_t v) {
+    if (v == 0) return 1;
+    v--;
+    v |= v >> 1;
+    v |= v >> 2;
+    v |= v >> 4;
+    v |= v >> 8;
+    v |= v >> 16;
+    v++;
+    return v;
+}
+
+static uint32_t get_phys_addr_bits(void) {
+    uint32_t eax, ebx, ecx, edx;
+    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(0x80000000));
+    if (eax < 0x80000008) return 36;
+    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(0x80000008));
+    uint32_t bits = eax & 0xFF;
+    if (bits == 0 || bits > 52) return 36;
+    return bits;
+}
+
+void screen_enable_wc(void) {
+    if (!cpuid_has_mtrr()) return;
+    if (!g_is_graphics || !g_framebuffer) return;
+    uintptr_t real_fb_addr = (uintptr_t)g_framebuffer;
+    if (real_fb_addr >= 0x100000000ULL) return;
+    uint32_t fb_addr = (uint32_t)real_fb_addr;
+    uint32_t fb_size = g_height * g_pitch;
+    uint32_t aligned_size = round_up_pow2(fb_size);
+    if (aligned_size == 0 || aligned_size > 0x10000000) return;
+    if ((fb_addr & (aligned_size - 1)) != 0) return;
+    uint64_t cap = rdmsr(IA32_MTRRCAP);
+    uint32_t num_vars = (uint32_t)(cap & 0xFF);
+    if (num_vars == 0 || num_vars > 16) return;
+    if ((cap & (1ULL << 10)) == 0) return;
+    int free_mtrr = -1;
+    for (uint32_t i = 0; i < num_vars; i++) {
+        uint64_t mask = rdmsr(IA32_MTRR_PHYSMASK0 + i * 2);
+        if ((mask & (1ULL << 11)) == 0) {
+            free_mtrr = (int)i;
+            break;
+        }
+    }
+    if (free_mtrr < 0) return;
+    uint32_t base_msr = IA32_MTRR_PHYSBASE0 + (uint32_t)free_mtrr * 2;
+    uint32_t mask_msr = IA32_MTRR_PHYSMASK0 + (uint32_t)free_mtrr * 2;
+    uint32_t phys_bits = get_phys_addr_bits();
+    uint64_t valid_phys_mask = (phys_bits >= 64) ? ~0ULL : ((1ULL << phys_bits) - 1);
+    uint64_t old_def = rdmsr(IA32_MTRR_DEF_TYPE);
+    uint32_t old_cr0;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(old_cr0));
+    __asm__ volatile("wbinvd");
+    uint32_t cr0 = old_cr0;
+    cr0 |= (1 << 30);    // CD = 1
+    cr0 &= ~(1 << 29);   // NW = 0
+    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
+    __asm__ volatile("wbinvd");
+    uint64_t def = old_def;
+    def &= ~(1ULL << 11);  // E = 0
+    def &= ~(1ULL << 10);  // FE = 0
+    wrmsr(IA32_MTRR_DEF_TYPE, def);
+    uint64_t mask = (~(uint64_t)(aligned_size - 1)) & valid_phys_mask;
+    wrmsr(mask_msr, mask);
+    uint64_t base = ((uint64_t)fb_addr & ~0xFFFULL) | MTRR_TYPE_WC;
+    wrmsr(base_msr, base);
+    mask |= (1ULL << 11);
+    mask &= valid_phys_mask;
+    wrmsr(mask_msr, mask);
+    def = old_def;
+    def |= (1ULL << 11);
+    def |= (1ULL << 10);
+    wrmsr(IA32_MTRR_DEF_TYPE, def);
+    __asm__ volatile("wbinvd");
+    __asm__ volatile("mov %0, %%cr0" : : "r"(old_cr0));
 }
 
 static void gfx_draw_char_xy(char c, int x, int y, uint32_t fg, uint32_t bg,
@@ -310,12 +299,7 @@ void clear_screen() {
 
     if (g_is_graphics) {
         memset(g_shadow, 0, g_height * g_pitch);
-        volatile uint32_t* fb = (volatile uint32_t*)g_framebuffer;
-        uint32_t* sh = (uint32_t*)g_shadow;
-        uint32_t total_dwords = (g_height * g_pitch) / 4;
-        for (uint32_t i = 0; i < total_dwords; i++) {
-            fb[i] = sh[i];
-        }
+        screen_flip_rect(0, 0, (int)g_width, (int)g_height);
         cursor_drawn = 0;
     } else {
         for (int i = 0; i < SCREEN_WIDTH * SCREEN_HEIGHT * 2; i += 2) {
@@ -507,19 +491,16 @@ void scroll() {
     __asm__ volatile("pushfl; pop %0; cli" : "=r"(flags) :: "memory");
 
     if (g_is_graphics) {
-        if (cursor_drawn) { gfx_toggle_cursor(cursor_row, cursor_col, 0); cursor_drawn = 0; }
+        if (cursor_drawn) { 
+            gfx_toggle_cursor(cursor_row, cursor_col, 0); 
+            cursor_drawn = 0; 
+        }
         uint32_t line_pixels  = g_char_h + g_char_gap_y;
         uint32_t bytes_per_line = g_pitch * line_pixels;
         uint32_t total_bytes    = g_height * g_pitch;
         memmove(g_shadow, g_shadow + bytes_per_line, total_bytes - bytes_per_line);
-        memset(g_shadow + (g_height - line_pixels) * g_pitch, 0, bytes_per_line);
-        volatile uint32_t* dst = (volatile uint32_t*)g_framebuffer;
-        uint32_t* src = (uint32_t*)g_shadow;
-        uint32_t total_dwords = total_bytes / 4;
-        
-        for (uint32_t i = 0; i < total_dwords; i++) {
-            dst[i] = src[i];
-        }
+        memset(g_shadow + (total_bytes - bytes_per_line), 0, bytes_per_line);
+        screen_flip_rect(0, 0, (int)g_width, (int)g_height);
 
         if (cursor_row > 0) cursor_row--;
     } else {
@@ -532,7 +513,6 @@ void scroll() {
 
     __asm__ volatile("push %0; popfl" :: "r"(flags) : "memory", "cc");
 }
-
 void print_line_scroll(const char* msg, int col, int* row, unsigned char color) {
     int max_rows = screen_get_rows();
     int max_cols = screen_get_cols();
@@ -540,10 +520,15 @@ void print_line_scroll(const char* msg, int col, int* row, unsigned char color) 
     if (col < 0) col = 0;
     if (col >= max_cols) col = max_cols - 1;
     int len = strlen(msg);
+    uint32_t fg = vga_to_rgb(color);
+    uint32_t bg = vga_to_rgb(color >> 4);
     if (len == 0) {
         while (*row >= max_rows) { scroll(); *row = max_rows - 1; }
         if (*row < 0) *row = 0;
-        if (g_is_graphics) { cursor_row = *row; cursor_col = col; }
+        if (g_is_graphics) { 
+            cursor_row = *row; 
+            cursor_col = col; 
+        }
         serial_mirror_line(msg);
         (*row)++;
         return;
@@ -555,15 +540,26 @@ void print_line_scroll(const char* msg, int col, int* row, unsigned char color) 
         if (width < 1) width = 1;
         int chunk = len - off;
         if (chunk > width) chunk = width;
-        while (*row >= max_rows) { scroll(); *row = max_rows - 1; }
-        if (*row < 0) *row = 0;
-        for (int i = 0; i < chunk; i++) {
-            print_char_at(msg[off + i], *row, cur_col + i, color);
+        while (*row >= max_rows) { 
+            scroll(); 
+            *row = max_rows - 1; 
         }
+        if (*row < 0) *row = 0;
         if (g_is_graphics) {
+            int x_start = cur_col * g_char_w;
+            int y_start = (*row) * (g_char_h + g_char_gap_y);
+            for (int i = 0; i < chunk; i++) {
+                gfx_draw_char(msg[off + i], x_start + i * g_char_w, y_start, fg, bg);
+            }
+            screen_flip_rect(x_start, y_start, chunk * g_char_w, g_char_h + g_char_gap_y);
             cursor_row = *row;
             cursor_col = cur_col + chunk;
+        } else {
+            for (int i = 0; i < chunk; i++) {
+                print_char_at(msg[off + i], *row, cur_col + i, color);
+            }
         }
+
         off += chunk;
         cur_col = 0;
         if (off < len) (*row)++;

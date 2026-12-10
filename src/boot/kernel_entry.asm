@@ -3,6 +3,8 @@ extern main
 global _start
 global bios_write_sector
 global bios_read_sector
+global bios_get_drive_size
+global bios_disk_ok
 global thunk_init
 global fpu_init
 
@@ -41,6 +43,12 @@ bios_read_sector:
     mov byte [operation_type], 0x42
     jmp common_bios_io
 
+bios_get_drive_size:
+    push ebp
+    mov ebp, esp
+    mov byte [operation_type], 0x48
+    jmp common_bios_io
+
 fpu_init:
     mov eax, cr0
     and ax, 0xFFFB
@@ -74,6 +82,9 @@ common_bios_io:
     rep movsb
 
 .prepare_dap:
+    cmp byte [operation_type], 0x48
+    je .prepare_size
+
     mov [dap_lba], eax
     mov dword [dap_lba + 4], 0
     mov word [dap_buffer_off], 0x0000
@@ -82,7 +93,19 @@ common_bios_io:
     mov edi, 0x9B00   
     mov ecx, 16
     rep movsb
+    jmp .dap_ready
 
+.prepare_size:
+    mov word [0x9B00], 0x1E
+    mov dword [0x9B02], 0
+    mov dword [0x9B06], 0
+    mov dword [0x9B0A], 0
+    mov dword [0x9B0E], 0
+    mov dword [0x9B12], 0
+    mov dword [0x9B16], 0
+    mov dword [0x9B1A], 0
+
+.dap_ready:
     mov esi, gdt_start2
     mov edi, 0x9C00
     mov ecx, gdt_end2 - gdt_start2
@@ -164,11 +187,44 @@ rm_real_start:
     jnz .drive_ok
     mov dl, 0x80
 .drive_ok:
-    mov ah, [0x9A10]
+    cmp al, 0x48
+    je .do_size
+    mov byte [0x9A14], 0
+    mov ah, al
     mov si, 0x9B00
     int 0x13
     cli
     jc .disk_error
+    jmp .back_to_pm
+
+.do_size:
+    mov byte [0x9A14], 0
+    mov ah, 0x48
+    mov si, 0x9B00
+    int 0x13
+    jnc .back_to_pm
+    mov dl, [0x9A00]
+    test dl, dl
+    jnz .chs_drive_ok
+    mov dl, 0x80
+.chs_drive_ok:
+    mov ah, 0x08
+    int 0x13
+    jc .disk_error
+    movzx eax, cl
+    and eax, 0x3F           ; sectors per track
+    movzx ebx, dh
+    inc ebx                 ; heads
+    movzx esi, ch
+    movzx edi, cl
+    shr edi, 6
+    shl edi, 8
+    add esi, edi
+    inc esi                 ; cylinders
+    imul eax, ebx
+    imul eax, esi
+    mov [0x9B10], eax
+    mov dword [0x9B14], 0
     jmp .back_to_pm
 
 .do_mem_check:
@@ -191,6 +247,7 @@ rm_real_start:
     jmp .back_to_pm
 
 .disk_error:
+    mov byte [0x9A14], 1
     jmp .back_to_pm
 
 .back_to_pm:
@@ -230,12 +287,26 @@ pm32_return:
     mov al, [0x9A10]
     cmp al, 0x15
     je .process_mem
+    cmp al, 0x48
+    je .process_size
     cmp al, 0x42
     jne .done
     mov edi, [ebp + 12]
     mov esi, 0x9D00
     mov ecx, 512
     rep movsb
+    jmp .done
+
+.process_size:
+    mov edi, [ebp + 8]
+    mov byte [bios_disk_ok], 0
+    cmp byte [0x9A14], 0
+    jne .done
+    mov eax, [0x9B10]
+    test eax, eax
+    jz .done
+    mov [edi], eax
+    mov byte [bios_disk_ok], 1
     jmp .done
 
 .process_mem:
@@ -275,7 +346,8 @@ gdt_start2:
 gdt_end2:
 
 boot_drive: db 0
-operation_type: db 0 ; 0x42 = Read, 0x43 = Write
+bios_disk_ok: db 0
+operation_type: db 0 ; 0x42 = Read, 0x43 = Write, 0x48 = Disk size
 
 align 16
 dap:

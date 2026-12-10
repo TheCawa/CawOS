@@ -85,7 +85,7 @@ void render_frames() {
         }
         s->counter = 0;
         
-        int tail_end_x = s->x + s->length;
+        int tail_end_x = s->x + s->length - 1;
         if (tail_end_x < cols && tail_end_x >= 0) {
             clear_cells(tail_end_x, y);
         }
@@ -122,6 +122,9 @@ void render_frames() {
             char c;
             if (s->is_easter) {
                 c = easter_word[i % 5];
+                if (rand(0, 99) < 15) {
+                    c = get_random_chars();
+                }
             } else {
                 c = get_random_chars();
             }

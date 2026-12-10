@@ -17,9 +17,7 @@ char* strstr(const char* haystack, const char* needle);
 
 char* strncpy(char* dest, const char* src, int n);
 int strnlen(const char* s, int max_len);
-char* strncat(char* dest, const char* src, int n);
 
 int safe_strcpy(char* dest, const char* src, int dest_size);
-int safe_strcat(char* dest, const char* src, int dest_size);
 
 #endif

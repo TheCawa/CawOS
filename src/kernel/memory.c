@@ -104,35 +104,6 @@ void free(void* ptr) {
     if (eflags & 0x200) __asm__ volatile("sti");
 }
 
-void* calloc(size_t num, size_t size) {
-    size_t total = num * size;
-    void* ptr = malloc(total);
-    if (ptr) {
-        memset(ptr, 0, total);
-    }
-    return ptr;
-}
-
-void* realloc(void* ptr, size_t size) {
-    if (!ptr) return malloc(size);
-    if (size == 0) {
-        free(ptr);
-        return NULL;
-    }
-
-    block_t* block = (block_t*)((char*)ptr - sizeof(block_t));
-    if (block->size >= size) {
-        return ptr; 
-    }
-
-    void* new_ptr = malloc(size);
-    if (new_ptr) {
-        memcpy(new_ptr, ptr, block->size);
-        free(ptr);
-    }
-    return new_ptr;
-}
-
 void heap_get_stats(heap_stats_t* stats) {
     if (!stats) return;
     stats->total_size = heap_size;

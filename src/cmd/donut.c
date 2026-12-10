@@ -1,4 +1,5 @@
 #include "commands.h"
+#include "anim.h"
 #include "libc/interrupt_state.h"
 #include "libc/memory.h"
 #include "libc/timer.h"
@@ -39,9 +40,7 @@ void cmd_donut(char* args, int* row) {
     float sy = (float)rows / 3.0f;
     float A = 0, B = 0;
 
-    clear_screen();
-    disable_cursor();
-
+    anim_begin();
     while (!is_interrupt_requested()) {
         memset(dbuf, ' ', cols * rows);
         for (int i = 0; i < cols * rows; i++) zbuf[i] = 0;
@@ -78,19 +77,11 @@ void cmd_donut(char* args, int* row) {
             }
         }
 
-        if (key_queue_head != key_queue_tail) {
-            unsigned char scancode = key_queue[key_queue_head];
-            if (!(scancode & 0x80) && scancode == ESC) {
-                break;
-            }
-            key_queue_head = (key_queue_head + 1) % KEY_QUEUE_SIZE;
-        }
+        if (anim_key_escape()) break;
         sleep_ms(40);
     }
 
-    clear_interrupt();
-    clear_screen();
-    enable_cursor(13, 15);
+    anim_end();
     free(dbuf);
     free(zbuf);
 }

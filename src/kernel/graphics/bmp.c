@@ -10,27 +10,10 @@ static uint32_t rd32(const uint8_t* p) {
 static int32_t rd32s(const uint8_t* p) { return (int32_t)rd32(p); }
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
-static int bmp_split_path(const char* path, char* dir, char* name) {
-    const char* slash = NULL;
-    for (const char* p = path; *p; p++) if (*p == '/') slash = p;
-    if (!slash) return 0;
-    int dlen = (int)(slash - path);
-    if (dlen == 0) strcpy(dir, "/");
-    else {
-        if (dlen > 31) return 0;
-        memcpy(dir, path, dlen);
-        dir[dlen] = '\0';
-    }
-    const char* base = slash + 1;
-    if (*base == '\0' || strlen(base) > 31) return 0;
-    strcpy(name, base);
-    return 1;
-}
-
 int bmp_load(const char* path, bmp_image_t* out) {
     out->width = 0; out->height = 0; out->rgb = NULL;
     char dir[32], name[32];
-    if (!bmp_split_path(path, dir, name)) return 0;
+    if (!fs_split_path(path, dir, name)) return 0;
 
     char saved[32];
     strcpy(saved, current_dir);

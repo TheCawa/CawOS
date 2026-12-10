@@ -1,4 +1,5 @@
 #include "commands.h"
+#include "anim.h"
 #include "libc/interrupt_state.h"
 #include "libc/random.h"
 #include "libc/timer.h"
@@ -44,8 +45,7 @@ void cmd_pipes(char* args, int* row) {
         pcol[p] = pipe_pal[rand(0, 5)];
     }
 
-    clear_screen();
-    disable_cursor();
+    anim_begin();
 
     for (int i = 0; i < cells; i++) {
         grid_ch[i] = ' ';
@@ -113,19 +113,11 @@ void cmd_pipes(char* args, int* row) {
             }
         }
 
-        if (key_queue_head != key_queue_tail) {
-            unsigned char scancode = key_queue[key_queue_head];
-            if (!(scancode & 0x80) && scancode == ESC) {
-                break;
-            }
-            key_queue_head = (key_queue_head + 1) % KEY_QUEUE_SIZE;
-        }
+        if (anim_key_escape()) break;
         sleep_ms(33);
     }
 
-    clear_interrupt();
-    clear_screen();
-    enable_cursor(13, 15);
+    anim_end();
     free(grid_ch);
     free(grid_col);
     free(grid_age);

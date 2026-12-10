@@ -20,7 +20,7 @@ void cmd_info(char* args, int* row) {
             safe_strcpy(cpu_model, "Unknown", sizeof(cpu_model));
         }
     }
-    print_line_scroll("CawOS v0.3.6", 0, row, 0x0B);
+    print_line_scroll("CawOS v0.3.7", 0, row, 0x0B);
     snprintf(line, sizeof(line), "CPU: %s", cpu_model);
     print_line_scroll(line, 0, row, 0x0F);
     int mem_mb = (int)get_total_memory();

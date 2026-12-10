@@ -1,15 +1,13 @@
 #include "commands.h"
+#include "anim.h"
 #include "drivers/io.h"
 #include "drivers/screen.h"
 #include "libc/interrupt_state.h"
 #include "libc/memory.h"
 #include "libc/random.h"
 #include "libc/timer.h"
-#include "kernel/interrupt.h"
-#include "kernel/idt.h"
-#include "libc/keyboard_map.h"
 
-void render_noise() {
+static void render_noise(void) {
     if (!g_is_graphics) {
         return;
     }
@@ -51,18 +49,10 @@ void cmd_noise(char* args, int* row) {
     disable_cursor();
     while (!is_interrupt_requested()) {
         render_noise();
-        if (key_queue_head != key_queue_tail) {
-            unsigned char scancode = key_queue[key_queue_head];
-            if (!(scancode & 0x80) && scancode == ESC) {
-                break;
-            }
-            key_queue_head = (key_queue_head + 1) % KEY_QUEUE_SIZE;
-        }
+        if (anim_key_escape()) break;
         sleep_ms(30);
     }
-    clear_interrupt();
-    clear_screen();
-    enable_cursor(13, 15);
+    anim_end();
 }
 
 REGISTER_COMMAND("noise", cmd_noise, 1);

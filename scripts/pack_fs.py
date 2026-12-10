@@ -2,12 +2,14 @@ import os
 import struct
 import sys
 
-DEFAULT_FS_TABLE_LBA = 591
-DEFAULT_DATA_START_LBA = 596
-DEFAULT_FS_SECTORS = 4
+DEFAULT_FS_TABLE_LBA = 1223
+DEFAULT_DATA_START_LBA = 1631
+DEFAULT_FS_SECTORS = 608
 SECTOR_SIZE = 512
-MAX_FILES = 24
-MAX_CLUSTERS = 256
+CLUSTER_SECTORS = 8
+CLUSTER_SIZE = SECTOR_SIZE * CLUSTER_SECTORS
+MAX_FILES = 4096
+MAX_CLUSTERS = 65534
 
 def normalize_path(p):
     p = p.replace('\\', '/')
@@ -71,21 +73,21 @@ def pack_fs(image_path, bin_dir, fs_table_lba, data_start_lba, fs_sectors):
         name = name_without_ext.encode('ascii', errors='ignore')
         if len(name) > 31:
             name = name[:31]
-        sectors_needed = (size + SECTOR_SIZE - 1) // SECTOR_SIZE
-        if sectors_needed == 0:
+        clusters_needed = (size + CLUSTER_SIZE - 1) // CLUSTER_SIZE
+        if clusters_needed == 0:
             first_cluster = 0xFFFF
         else:
             first_cluster = current_cluster
-            if current_cluster + sectors_needed >= MAX_CLUSTERS:
+            if current_cluster + clusters_needed > MAX_CLUSTERS:
                 print(f"Error: Disk Image is full! Cannot fit '{f_name}'")
                 return False
-            for s in range(sectors_needed):
-                if s == sectors_needed - 1:
+            for c in range(clusters_needed):
+                if c == clusters_needed - 1:
                     cawfat[current_cluster] = 0xFFFF
                 else:
                     cawfat[current_cluster] = current_cluster + 1
                 current_cluster += 1
-        file_clusters_map.append((f_name, rel_path, full_path, first_cluster, sectors_needed))
+        file_clusters_map.append((f_name, rel_path, full_path, first_cluster, clusters_needed))
         dir_path = normalize_path(os.path.dirname(rel_path))
         entry = struct.pack('<32s32sHHIBBBB',
                             name.ljust(32, b'\x00'),
@@ -98,7 +100,7 @@ def pack_fs(image_path, bin_dir, fs_table_lba, data_start_lba, fs_sectors):
                             0,
                             0)
         entries += entry
-        print(f"  FILE: {rel_path} -> dir: {dir_path}, cluster: {first_cluster} ({sectors_needed} clusters)")
+        print(f"  FILE: {rel_path} -> dir: {dir_path}, cluster: {first_cluster} ({clusters_needed} clusters)")
     
     table_size = fs_sectors * SECTOR_SIZE
     if len(entries) > table_size:
@@ -108,6 +110,12 @@ def pack_fs(image_path, bin_dir, fs_table_lba, data_start_lba, fs_sectors):
         entries += b'\x00' * (table_size - len(entries))
     
     cawfat_bytes = struct.pack(f'<{MAX_CLUSTERS}H', *cawfat)
+    required_end = (data_start_lba + current_cluster * CLUSTER_SECTORS) * SECTOR_SIZE
+    image_bytes = os.path.getsize(image_path)
+    if required_end > image_bytes:
+        print(f"Error: image '{image_path}' is too small for the packed files: "
+              f"need {required_end:,} bytes, have {image_bytes:,}")
+        return False
     with open(image_path, 'r+b') as img:
         img.seek(fs_table_lba * SECTOR_SIZE)
         img.write(entries)
@@ -119,23 +127,28 @@ def pack_fs(image_path, bin_dir, fs_table_lba, data_start_lba, fs_sectors):
                 continue
             with open(full_path, 'rb') as f:
                 content = f.read()
-            img.seek((data_start_lba + first_clst) * SECTOR_SIZE)
+            img.seek((data_start_lba + first_clst * CLUSTER_SECTORS) * SECTOR_SIZE)
             img.write(content)
-            remainder = len(content) % SECTOR_SIZE
-            if remainder != 0:
-                img.write(b'\x00' * (SECTOR_SIZE - remainder))
+            padding = num_clst * CLUSTER_SIZE - len(content)
+            if padding > 0:
+                img.write(b'\x00' * padding)
     print("Packing complete successfully!")
     return True
 
 def main():
     if len(sys.argv) < 3:
-        print("Usage: pack_fs.py <image_path> <bin_directory> [fs_table_lba] [data_start_lba] [fs_sectors]")
+        print("Usage: pack_fs.py <image_path> <bin_directory> [fs_table_lba] [data_start_lba] [fs_sectors] [max_files] [max_clusters] [cluster_sectors]")
         sys.exit(1)
     image_path = sys.argv[1]
     bin_dir = sys.argv[2]
     fs_table_lba = int(sys.argv[3]) if len(sys.argv) > 3 else DEFAULT_FS_TABLE_LBA
     data_start_lba = int(sys.argv[4]) if len(sys.argv) > 4 else DEFAULT_DATA_START_LBA
     fs_sectors = int(sys.argv[5]) if len(sys.argv) > 5 else DEFAULT_FS_SECTORS
+    global MAX_FILES, MAX_CLUSTERS, CLUSTER_SECTORS, CLUSTER_SIZE
+    if len(sys.argv) > 6: MAX_FILES = int(sys.argv[6])
+    if len(sys.argv) > 7: MAX_CLUSTERS = int(sys.argv[7])
+    if len(sys.argv) > 8: CLUSTER_SECTORS = int(sys.argv[8])
+    CLUSTER_SIZE = SECTOR_SIZE * CLUSTER_SECTORS
     if data_start_lba < fs_table_lba + fs_sectors + 1:
         print("Error: DATA_START_LBA must be after FS_TABLE_LBA + FS_SECTORS + 1 (CawFAT)")
         sys.exit(1)

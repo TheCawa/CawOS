@@ -1,6 +1,8 @@
 
 build/
 CawOS.img
+CawOS.qcow2
+*.qcow2
 qemu_vga.log
 extracted/
 .ini

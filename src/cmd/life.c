@@ -1,4 +1,5 @@
 #include "commands.h"
+#include "anim.h"
 #include "libc/interrupt_state.h"
 #include "libc/memory.h"
 #include "libc/random.h"
@@ -27,9 +28,7 @@ void cmd_life(char* args, int* row) {
         ga[i] = (rand(0, 9) < 3) ? 1 : 0;
     }
 
-    clear_screen();
-    disable_cursor();
-
+    anim_begin();
     while (!is_interrupt_requested()) {
         for (int y = 0; y < rows; y++) {
             for (int x = 0; x < cols; x++) {
@@ -56,19 +55,11 @@ void cmd_life(char* args, int* row) {
         }
         memcpy(ga, gb, cols * rows);
 
-        if (key_queue_head != key_queue_tail) {
-            unsigned char scancode = key_queue[key_queue_head];
-            if (!(scancode & 0x80) && scancode == ESC) {
-                break;
-            }
-            key_queue_head = (key_queue_head + 1) % KEY_QUEUE_SIZE;
-        }
+        if (anim_key_escape()) break;
         sleep_ms(100);
     }
 
-    clear_interrupt();
-    clear_screen();
-    enable_cursor(13, 15);
+    anim_end();
     free(ga);
     free(gb);
 }

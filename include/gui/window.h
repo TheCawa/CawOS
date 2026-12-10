@@ -31,7 +31,6 @@ typedef struct window {
     void (*draw_content)(struct window* self, int x, int y, int w, int h);
 } window_t;
 
-void window_manager_init();
 window_t* window_create(const char* title, int x, int y, int w, int h, void (*draw_cb)(window_t*, int, int, int, int));
 void window_close(window_t* win);
 void window_manager_draw();

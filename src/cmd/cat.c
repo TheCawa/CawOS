@@ -53,11 +53,12 @@ void cmd_cat(char* args, int* row) {
     }
     if (page < 1) page = 1;
 
-    uint32_t file_size = fs_get_size(filename);
-    if (file_size == 0) {
+    if (!fs_exists(filename)) {
         print_line_scroll("Error: File not found.", 0, row, 0x0C);
         return;
     }
+
+    uint32_t file_size = fs_get_size(filename);
 
     uint32_t sectors = (file_size / 512) + 1;
     uint32_t buffer_size = sectors * 512;

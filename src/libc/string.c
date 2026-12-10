@@ -134,18 +134,6 @@ int strnlen(const char* s, int max_len) {
     return i;
 }
 
-char* strncat(char* dest, const char* src, int n) {
-    int dest_len = strlen(dest);
-    int i = 0;
-
-    for (i = 0; i < n && src[i] != '\0'; i++) {
-        dest[dest_len + i] = src[i];
-    }
-
-    dest[dest_len + i] = '\0';
-    return dest;
-}
-
 int safe_strcpy(char* dest, const char* src, int dest_size) {
     if (dest_size <= 0) return 0;
 
@@ -157,21 +145,4 @@ int safe_strcpy(char* dest, const char* src, int dest_size) {
 
     dest[i] = '\0';
     return i;
-}
-
-int safe_strcat(char* dest, const char* src, int dest_size) {
-    if (dest_size <= 0) return 0;
-
-    int dest_len = strnlen(dest, dest_size);
-
-    if (dest_len >= dest_size - 1) return dest_len;
-
-    int i = 0;
-
-    for (i = 0; dest_len + i < dest_size - 1 && src[i] != '\0'; i++) {
-        dest[dest_len + i] = src[i];
-    }
-
-    dest[dest_len + i] = '\0';
-    return dest_len + i;
 }

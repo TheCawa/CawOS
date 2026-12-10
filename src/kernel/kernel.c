@@ -284,8 +284,17 @@ void main() {
     clear_screen();
     heap_init();
     logger_init();
-    LOG_INFO("SYS", "CawOS v0.3.6 Bootstrap started");
-    LOG_INFO("MEM", "Heap initialized");
+    LOG_INFO("SYS", "CawOS v0.3.7 Bootstrap started");
+    LOG_INFO("LOG", "Logger initialized");
+
+    heap_stats_t heap_stats;
+    heap_get_stats(&heap_stats);
+    if (heap_stats.total_size == 0 || heap_stats.free_blocks == 0) {
+        LOG_ERROR("MEM", "Heap initialization failed");
+    } else {
+        LOG_INFO("MEM", "Heap initialized: %u KiB", (unsigned)(heap_stats.total_size / 1024));
+    }
+
     uint32_t vbe_fb     = *((volatile uint32_t*)0x0520);
     uint32_t vbe_pitch  = *((volatile uint32_t*)0x0524);
     uint32_t vbe_width  = *((volatile uint32_t*)0x0528);
@@ -296,26 +305,47 @@ void main() {
         ROWS = screen_get_rows();
         LOG_INFO("VIDEO", "Graphics mode: %dx%d, pitch=%d", vbe_width, vbe_height, vbe_pitch);
     } else {
-        LOG_ERROR("VIDEO", "No VBE Framebuffer found at 0x0520");
+        LOG_WARN("VIDEO", "No VBE framebuffer; using VGA text mode");
     }
     font_init();
-    LOG_INFO("IRQ", "Initializing PIC...");
-    pic_init();
+    LOG_INFO("FONT", "Font subsystem initialized");
+
     LOG_INFO("GDT", "Initializing GDT and TSS...");
     gdt_init();
-    LOG_INFO("IRQ", "Initializing IDT...");
+    LOG_INFO("GDT", "GDT and TSS loaded");
+    LOG_INFO("IRQ", "Initializing PIC and IDT...");
     idt_init();
+    LOG_INFO("IRQ", "PIC/IDT ready, interrupts enabled");
+
     LOG_INFO("ACPI", "Parsing RSDP...");
     acpi_init();
+    if (g_acpiCpuCount > 0) {
+        LOG_INFO("ACPI", "MADT parsed: %u CPU(s)", (unsigned)g_acpiCpuCount);
+    } else {
+        LOG_WARN("ACPI", "No usable MADT/RSDP found");
+    }
+
     LOG_INFO("CPU", "Enabling FPU...");
     fpu_init();
+    LOG_INFO("CPU", "FPU enabled");
+
     LOG_INFO("VFS", "Mounting FS...");
     fs_init();
+    LOG_INFO("CONFIG", "Loading configuration...");
     config_init();
+    LOG_INFO("CONFIG", "Configuration initialized");
+
     LOG_INFO("PCI", "Scanning bus 0...");
     pci_init();
+    if (pci_device_count > 0) {
+        LOG_INFO("PCI", "Found %d device(s)", pci_device_count);
+    } else {
+        LOG_WARN("PCI", "No PCI devices found");
+    }
+
     LOG_INFO("SCHED", "Initializing scheduler...");
     scheduler_init();
+    LOG_INFO("SCHED", "Scheduler ready");
     LOG_INFO("SYS", "Core init complete. Ready for shell.");
     logger_enable_screen(false);
     load_serial_config();
@@ -346,6 +376,7 @@ void main() {
                         char path[64];
                         snprintf(path, sizeof(path), "/core/res/fonts/%s", font_name);
                         if (!font_load_psf(path)) {
+                            LOG_WARN("FONT", "Failed to load '%s'; using 8x16", font_name);
                             font_set_current(font_get_8x16());
                             screen_set_font_scale(1, 1);
                         }
@@ -365,6 +396,7 @@ void main() {
     draw_logo();
     screen_set_font_scale(1, 1);
     if (ac97_init() == 0) {
+        LOG_INFO("AUDIO", "AC'97 controller initialized");
         uint32_t size = fs_get_size_abs("/core/res/audio/boot");
         if (size > 0) {
             uint32_t sectors = (size / 512) + 1;
@@ -374,6 +406,8 @@ void main() {
                 ac97_play_pcm(sound_buffer, size);
             }
         }
+    } else {
+        LOG_WARN("AUDIO", "AC'97 controller not available");
     }
 
     beep(200, 1000);
@@ -388,7 +422,7 @@ void main() {
     // if (!shutdown_clean) {
     //     print_line_scroll("WARNING: System was not shut down properly.", 0, &row, 0x0C);
     // }
-    print_line_scroll("CawOS v0.3.6", 0, &row, 0x0B);
+    print_line_scroll("CawOS v0.3.7", 0, &row, 0x0B);
     print_line_scroll("Type 'help' to see all commands.", 0, &row, 0x0F);
     row++; 
     enable_cursor(13, 15);

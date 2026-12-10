@@ -126,7 +126,3 @@ process_t* process_get_by_pid(uint32_t pid) {
     }
     return NULL;
 }
-
-void process_set_current(process_t* p) {
-    current_process = p;
-}

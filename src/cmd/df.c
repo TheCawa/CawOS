@@ -6,7 +6,6 @@
 #include "fs.h"
 #include "kernel/memory.h"
 
-extern uint16_t cawfat[MAX_CLUSTERS];
 extern file_t fs[MAX_FILES];
 
 static void df_check(int* row, int used_clusters) {
@@ -21,7 +20,7 @@ static void df_check(int* row, int used_clusters) {
     for (int i = 0; i < MAX_FILES; i++) {
         if (!fs[i].exists || fs[i].is_dir) continue;
 
-        uint32_t expected = (fs[i].size_bytes + 511) / 512;
+        uint32_t expected = (fs[i].size_bytes + CLUSTER_SIZE - 1) / CLUSTER_SIZE;
         uint32_t actual = 0;
         uint16_t cur = fs[i].first_cluster;
 
@@ -61,7 +60,11 @@ void cmd_df(char* args, int* row) {
     if (args && (strcasecmp(args, "--check") == 0 || strcasecmp(args, "-c") == 0)) {
         check = 1;
     }
-    int total_clusters = MAX_CLUSTERS - 1;
+    int total_clusters = (int)MAX_CLUSTERS - 1;
+    if (total_clusters < 1) {
+        print_line_scroll("CawFS: no usable clusters on this disk.", 0, row, 0x0C);
+        return;
+    }
     int free_clusters = 0;
     for (int i = 1; i < MAX_CLUSTERS; i++) {
         if (cawfat[i] == CLUSTER_EMPTY) free_clusters++;
@@ -71,9 +74,9 @@ void cmd_df(char* args, int* row) {
     for (int i = 0; i < MAX_FILES; i++) {
         if (fs[i].exists) file_slots++;
     }
-    int total_kb = total_clusters / 2;
-    int used_kb  = used_clusters / 2;
-    int free_kb  = free_clusters / 2;
+    int total_kb = (total_clusters * CLUSTER_SIZE) / 1024;
+    int used_kb  = (used_clusters * CLUSTER_SIZE) / 1024;
+    int free_kb  = (free_clusters * CLUSTER_SIZE) / 1024;
     int percent  = (used_clusters * 100) / total_clusters;
     char line[80];
     char nb[16];
@@ -98,7 +101,12 @@ void cmd_df(char* args, int* row) {
     itoa(file_slots, nb); strcat(line, nb); strcat(line, "/");
     itoa(MAX_FILES, nb); strcat(line, nb); strcat(line, " slots");
     print_line_scroll(line, 0, row, 0x0F);
-    print_line_scroll("  Cluster size: 512 bytes", 0, row, 0x07);
+    memset(line, 0, 80);
+    strcpy(line, "  Cluster size: ");
+    itoa(CLUSTER_SIZE, nb);
+    strcat(line, nb);
+    strcat(line, " bytes");
+    print_line_scroll(line, 0, row, 0x07);
     char bar[64];
     int p = 0;
     int filled = (used_clusters * 40) / total_clusters;

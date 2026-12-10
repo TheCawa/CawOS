@@ -16,8 +16,6 @@ typedef struct {
 void heap_init();
 void* malloc(size_t size);
 void free(void* ptr);
-void* calloc(size_t num, size_t size);
-void* realloc(void* ptr, size_t size);
 void heap_get_stats(heap_stats_t* stats);
 unsigned short get_total_memory();
 

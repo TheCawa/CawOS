@@ -31,6 +31,5 @@ process_t* process_create(const char* path, const char* name, uint32_t load_base
 int process_destroy(process_t* p);
 process_t* process_get_current(void);
 process_t* process_get_by_pid(uint32_t pid);
-void process_set_current(process_t* p);
 
 #endif

@@ -34,10 +34,9 @@ void cpuid_get_family_model_stepping(
     unsigned int* stepping
 );
 
-const char* cpuid_lookup_legacy_brand(void);
 int cpuid_get_brand(char* buf);
+int cpuid_has_mtrr(void);
 int cpuid_is_hypervisor(void);
 void cpuid_hypervisor_signature(char* buf);
-void get_cpu_info(char* out_str);
 
 #endif

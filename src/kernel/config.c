@@ -4,6 +4,7 @@
 #include "libc/memory.h"
 #include "libc/number.h"
 #include "libc/string.h"
+#include "libc/logger.h"
 #include "kernel/memory.h"
 
 #define CONFIG_DIR_CORE "core"
@@ -29,76 +30,37 @@ void config_init() {
     config_set_shutdown_clean(0);
 }
 
-int config_was_shutdown_clean() {
+static void config_write_file(const char* file, const char* content) {
     char saved_dir[32];
     strcpy(saved_dir, current_dir);
 
-    int result = 1;
+    config_ensure_dir();
+
     int dummy_row = 0;
     fs_cd("/", &dummy_row);
-    if (fs_exists(CONFIG_DIR_CORE)) {
-        fs_cd(CONFIG_DIR_CORE, &dummy_row);
-        if (fs_exists("config")) {
-            fs_cd("config", &dummy_row);
-            if (fs_exists(CONFIG_FILE)) {
-                uint32_t size = fs_get_size(CONFIG_FILE);
-                if (size > 0) {
-                    uint32_t sectors = (size / 512) + 1;
-                    uint32_t buffer_size = sectors * 512;
-                    uint8_t* buffer = (uint8_t*)malloc(buffer_size + 1);
-                    if (buffer) {
-                        memset(buffer, 0, buffer_size + 1);
-                        if (fs_load_to_memory(CONFIG_FILE, buffer)) {
-                            buffer[size] = '\0';
-                            if (strstr((char*)buffer, "shutdown=False") != NULL) {
-                                result = 0;
-                            }
-                        }
-                        free(buffer);
-                    }
-                }
-            }
+    fs_cd(CONFIG_DIR_CORE, &dummy_row);
+    fs_cd("config", &dummy_row);
+    if (!fs_exists((char*)file)) {
+        if (!fs_create((char*)file, &dummy_row)) {
+            LOG_ERROR("CONFIG", "Failed to create %s", file);
+            fs_cd_abs(saved_dir);
+            return;
         }
+    }
+    if (!fs_write((char*)file, (uint8_t*)content, strlen(content))) {
+        LOG_ERROR("CONFIG", "Failed to write %s", file);
     }
 
     fs_cd_abs(saved_dir);
-    return result;
 }
 
 void config_set_shutdown_clean(int clean) {
-    char saved_dir[32];
-    strcpy(saved_dir, current_dir);
-
-    config_ensure_dir();
-
-    int dummy_row = 0;
-    fs_cd("/", &dummy_row);
-    fs_cd(CONFIG_DIR_CORE, &dummy_row);
-    fs_cd("config", &dummy_row);
-    if (!fs_exists(CONFIG_FILE)) {
-        fs_create(CONFIG_FILE, &dummy_row);
-    }
-
     char content[64];
     snprintf(content, sizeof(content), "shutdown=%s\n", clean ? "True" : "False");
-    fs_write(CONFIG_FILE, (uint8_t*)content, strlen(content));
-
-    fs_cd_abs(saved_dir);
+    config_write_file(CONFIG_FILE, content);
 }
 
 void config_set_idle(int enabled, int minutes) {
-    char saved_dir[32];
-    strcpy(saved_dir, current_dir);
-
-    config_ensure_dir();
-    int dummy_row = 0;
-    fs_cd("/", &dummy_row);
-    fs_cd(CONFIG_DIR_CORE, &dummy_row);
-    fs_cd("config", &dummy_row);
-    if (!fs_exists(CONFIG_FILE_IDLE)) {
-        fs_create(CONFIG_FILE_IDLE, &dummy_row);
-    }
-
     char content[32];
     memset(content, 0, 32);
     if (enabled) {
@@ -106,9 +68,7 @@ void config_set_idle(int enabled, int minutes) {
     } else {
         strcpy(content, "idle=off\n");
     }
-    fs_write(CONFIG_FILE_IDLE, (uint8_t*)content, strlen(content));
-
-    fs_cd_abs(saved_dir);
+    config_write_file(CONFIG_FILE_IDLE, content);
 }
 
 void config_get_idle(int* enabled, int* minutes) {

@@ -5,10 +5,16 @@
 #include "fs_config.h"
 
 #ifndef MAX_FILES
-    #define MAX_FILES 24
+    #define MAX_FILES 4096
 #endif
 #ifndef MAX_CLUSTERS
     #define MAX_CLUSTERS 256
+#endif
+#ifndef CLUSTER_SIZE
+    #define CLUSTER_SIZE 4096
+#endif
+#ifndef CLUSTER_SECTORS
+    #define CLUSTER_SECTORS (CLUSTER_SIZE / 512)
 #endif
 #ifndef FS_TABLE_LBA
     #define FS_TABLE_LBA 591
@@ -46,11 +52,14 @@ typedef struct __attribute__((packed)) {
 } file_t;
 
 extern char current_dir[32];
+/* CawFAT is read/written sector by sector, so its buffer is rounded up to
+   whole 512-byte sectors (the extra entries are never used). */
+#define CAWFAT_ENTRIES ((MAX_CLUSTERS + 255) & ~255)
+extern uint16_t cawfat[CAWFAT_ENTRIES];
 
 // API
 void fs_init();
 int fs_exists(char* name);
-void fs_list(int* row);
 void fs_flush();
 int fs_create(char* name, int* row);
 int fs_write(char* name, uint8_t* data, uint32_t len);
@@ -69,5 +78,6 @@ void bios_read_sector(uint32_t lba, uint8_t* buffer);
 void pic_init();
 void idt_reload();
 int fs_cd_abs(const char* path);
+int fs_split_path(const char* path, char* dir, char* name);
 
 #endif

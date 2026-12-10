@@ -1,4 +1,5 @@
 #include "commands.h"
+#include "anim.h"
 #include "libc/format.h"
 #include "libc/interrupt_state.h"
 #include "libc/timer.h"
@@ -20,9 +21,7 @@ void cmd_dvd(char* args, int* row) {
     int ci = 0;
     int hits = 0;
 
-    clear_screen();
-    disable_cursor();
-
+    anim_begin();
     while (!is_interrupt_requested()) {
         for (int yy = 0; yy < DVD_H; yy++)
             for (int xx = 0; xx < DVD_W; xx++)
@@ -48,19 +47,11 @@ void cmd_dvd(char* args, int* row) {
         print_char_at('D', y + 1, x + 4, col);
         print_char_at('#', y + 1, x + DVD_W - 1, col);
 
-        if (key_queue_head != key_queue_tail) {
-            unsigned char scancode = key_queue[key_queue_head];
-            if (!(scancode & 0x80) && scancode == ESC) {
-                break;
-            }
-            key_queue_head = (key_queue_head + 1) % KEY_QUEUE_SIZE;
-        }
+        if (anim_key_escape()) break;
         sleep_ms(100);
     }
 
-    clear_interrupt();
-    clear_screen();
-    enable_cursor(13, 15);
+    anim_end();
 
     *row = 0;
     char msg[48];

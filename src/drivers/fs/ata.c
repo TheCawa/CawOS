@@ -57,37 +57,110 @@ static void ata_select_drive(uint8_t dev_id, uint32_t lba) {
     }
 }
 
-void ata_init() {
-    uint8_t status = port_byte_in(ATA_PRIMARY_IO + ATA_REG_STATUS);
-    if (status == 0xFF) {
-    } else {
+static ata_status_t ata_begin_command(uint8_t dev_id, uint32_t lba, uint8_t count,
+                                      uint8_t command, uint16_t* io_base,
+                                      uint16_t* ctrl_base) {
+    *io_base = (dev_id < 2) ? ATA_PRIMARY_IO : ATA_SECONDARY_IO;
+    *ctrl_base = ata_get_ctrl_base(*io_base);
+
+    if (!ata_wait_busy(*io_base)) return ATA_ERR_TIMEOUT;
+    ata_select_drive(dev_id, lba);
+
+    port_byte_out(*io_base + ATA_REG_SECCOUNT, count);
+    port_byte_out(*io_base + ATA_REG_LBA_LO, (uint8_t)(lba));
+    port_byte_out(*io_base + ATA_REG_LBA_MID, (uint8_t)(lba >> 8));
+    port_byte_out(*io_base + ATA_REG_LBA_HI, (uint8_t)(lba >> 16));
+    port_byte_out(*io_base + ATA_REG_COMMAND, command);
+    return ATA_OK;
+}
+
+static ata_status_t ata_wait_drq(uint16_t ctrl_base) {
+    uint32_t timeout = 100000;
+    while (timeout--) {
+        uint8_t status = port_byte_in(ctrl_base + ATA_REG_ALTSTATUS);
+        if (status & ATA_SR_ERR) return ATA_ERR_DEVICE;
+        if (status & ATA_SR_DRQ) return ATA_OK;
     }
+    return ATA_ERR_TIMEOUT;
+}
+
+ata_status_t ata_identify(uint8_t dev_id, uint32_t* sectors, uint8_t* lba48) {
+    uint16_t io_base = (dev_id < 2) ? ATA_PRIMARY_IO : ATA_SECONDARY_IO;
+    uint16_t ctrl_base = ata_get_ctrl_base(io_base);
+    uint8_t slave = (dev_id % 2);
+    uint16_t ident[256];
+
+    if (sectors) *sectors = 0;
+    if (lba48) *lba48 = 0;
+
+    /* Select the drive and wait 400 ns. */
+    port_byte_out(io_base + ATA_REG_DRIVE, 0xA0 | (slave << 4));
+    for (int i = 0; i < 4; i++) {
+        (void)port_byte_in(ctrl_base + ATA_REG_ALTSTATUS);
+    }
+
+    port_byte_out(io_base + ATA_REG_SECCOUNT, 0);
+    port_byte_out(io_base + ATA_REG_LBA_LO, 0);
+    port_byte_out(io_base + ATA_REG_LBA_MID, 0);
+    port_byte_out(io_base + ATA_REG_LBA_HI, 0);
+    port_byte_out(io_base + ATA_REG_COMMAND, ATA_CMD_IDENTIFY);
+
+    uint8_t status = port_byte_in(io_base + ATA_REG_STATUS);
+    if (status == 0 || status == 0xFF) return ATA_ERR_DEVICE;  /* no drive */
+    if (!ata_wait_busy(io_base)) return ATA_ERR_TIMEOUT;
+
+    /* Non-zero LBA mid/high means ATAPI, not a plain ATA disk. */
+    if (port_byte_in(io_base + ATA_REG_LBA_MID) != 0 ||
+        port_byte_in(io_base + ATA_REG_LBA_HI) != 0) {
+        return ATA_ERR_DEVICE;
+    }
+    if (ata_wait_drq(ctrl_base) != ATA_OK) return ATA_ERR_TIMEOUT;
+
+    for (int i = 0; i < 256; i++) {
+        ident[i] = port_word_in(io_base + ATA_REG_DATA);
+    }
+
+    uint32_t total = (uint32_t)ident[60] | ((uint32_t)ident[61] << 16);
+    uint8_t has48 = (ident[83] & 0x0400) ? 1 : 0;
+    if (lba48) *lba48 = has48;
+
+    /* Some controllers/emulators leave the LBA capacity empty and only fill
+       the "current capacity" words (57/58). */
+    if (total == 0) {
+        total = (uint32_t)ident[57] | ((uint32_t)ident[58] << 16);
+    }
+
+    /* Fall back to LBA48 capacity when the 28-bit field is empty. */
+    if (total == 0 && has48) {
+        uint32_t lo = (uint32_t)ident[100] | ((uint32_t)ident[101] << 16);
+        uint32_t hi = (uint32_t)ident[102] | ((uint32_t)ident[103] << 16);
+        total = (hi != 0) ? 0xFFFFFFFFu : lo;
+    }
+
+    /* Last resort: CHS geometry reported by IDENTIFY (words 1/3/6). */
+    if (total == 0) {
+        uint32_t cyl = ident[1];
+        uint32_t heads = ident[3];
+        uint32_t spt = ident[6];
+        if (cyl > 0 && heads > 0 && heads < 256 && spt > 0 && spt < 256) {
+            total = cyl * heads * spt;
+        }
+    }
+
+    if (sectors) *sectors = total;
+    return (total > 0) ? ATA_OK : ATA_ERR_DEVICE;
 }
 
 ata_status_t ata_read_sectors(uint8_t dev_id, uint32_t lba, uint8_t count, uint8_t* buffer) {
     uint16_t sectors = (count == 0) ? 256 : count;
-
-    uint16_t io_base = (dev_id < 2) ? ATA_PRIMARY_IO : ATA_SECONDARY_IO;
-    uint16_t ctrl_base = ata_get_ctrl_base(io_base);
-
-    if (!ata_wait_busy(io_base)) return ATA_ERR_TIMEOUT;
-    ata_select_drive(dev_id, lba);
-
-    port_byte_out(io_base + ATA_REG_SECCOUNT, count);
-    port_byte_out(io_base + ATA_REG_LBA_LO, (uint8_t)(lba));
-    port_byte_out(io_base + ATA_REG_LBA_MID, (uint8_t)(lba >> 8));
-    port_byte_out(io_base + ATA_REG_LBA_HI, (uint8_t)(lba >> 16));
-
-    port_byte_out(io_base + ATA_REG_COMMAND, ATA_CMD_READ_PIO);
+    uint16_t io_base, ctrl_base;
+    ata_status_t status = ata_begin_command(dev_id, lba, count, ATA_CMD_READ_PIO,
+                                            &io_base, &ctrl_base);
+    if (status != ATA_OK) return status;
 
     for (int s = 0; s < sectors; s++) {
-        uint32_t timeout = 100000;
-        while (timeout--) {
-            uint8_t status = port_byte_in(ctrl_base + ATA_REG_ALTSTATUS);
-            if (status & ATA_SR_ERR) return ATA_ERR_DEVICE;
-            if (status & ATA_SR_DRQ) break;
-        }
-        if (timeout == 0) return ATA_ERR_TIMEOUT;
+        status = ata_wait_drq(ctrl_base);
+        if (status != ATA_OK) return status;
 
         for (int i = 0; i < 256; i++) {
             uint16_t data = port_word_in(io_base + ATA_REG_DATA);
@@ -101,28 +174,14 @@ ata_status_t ata_read_sectors(uint8_t dev_id, uint32_t lba, uint8_t count, uint8
 
 ata_status_t ata_write_sectors(uint8_t dev_id, uint32_t lba, uint8_t count, const uint8_t* buffer) {
     uint16_t sectors = (count == 0) ? 256 : count;
-
-    uint16_t io_base = (dev_id < 2) ? ATA_PRIMARY_IO : ATA_SECONDARY_IO;
-    uint16_t ctrl_base = ata_get_ctrl_base(io_base);
-
-    if (!ata_wait_busy(io_base)) return ATA_ERR_TIMEOUT;
-    ata_select_drive(dev_id, lba);
-
-    port_byte_out(io_base + ATA_REG_SECCOUNT, count);
-    port_byte_out(io_base + ATA_REG_LBA_LO, (uint8_t)(lba));
-    port_byte_out(io_base + ATA_REG_LBA_MID, (uint8_t)(lba >> 8));
-    port_byte_out(io_base + ATA_REG_LBA_HI, (uint8_t)(lba >> 16));
-
-    port_byte_out(io_base + ATA_REG_COMMAND, ATA_CMD_WRITE_PIO);
+    uint16_t io_base, ctrl_base;
+    ata_status_t status = ata_begin_command(dev_id, lba, count, ATA_CMD_WRITE_PIO,
+                                            &io_base, &ctrl_base);
+    if (status != ATA_OK) return status;
 
     for (int s = 0; s < sectors; s++) {
-        uint32_t timeout = 100000;
-        while (timeout--) {
-            uint8_t status = port_byte_in(ctrl_base + ATA_REG_ALTSTATUS);
-            if (status & ATA_SR_ERR) return ATA_ERR_DEVICE;
-            if (status & ATA_SR_DRQ) break;
-        }
-        if (timeout == 0) return ATA_ERR_TIMEOUT;
+        status = ata_wait_drq(ctrl_base);
+        if (status != ATA_OK) return status;
 
         for (int i = 0; i < 256; i++) {
             uint16_t data = *buffer++;

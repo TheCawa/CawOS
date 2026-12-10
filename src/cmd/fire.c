@@ -1,4 +1,5 @@
 #include "commands.h"
+#include "anim.h"
 #include "libc/interrupt_state.h"
 #include "libc/memory.h"
 #include "libc/random.h"
@@ -25,9 +26,7 @@ void cmd_fire(char* args, int* row) {
     memset(heat, 0, cols * rows);
     for (int x = 0; x < cols; x++) heat[(rows - 1) * cols + x] = FIRE_MAX;
 
-    clear_screen();
-    disable_cursor();
-
+    anim_begin();
     while (!is_interrupt_requested()) {
         for (int x = 0; x < cols; x++) heat[(rows - 1) * cols + x] = FIRE_MAX;
 
@@ -59,19 +58,11 @@ void cmd_fire(char* args, int* row) {
             }
         }
 
-        if (key_queue_head != key_queue_tail) {
-            unsigned char scancode = key_queue[key_queue_head];
-            if (!(scancode & 0x80) && scancode == ESC) {
-                break;
-            }
-            key_queue_head = (key_queue_head + 1) % KEY_QUEUE_SIZE;
-        }
+        if (anim_key_escape()) break;
         sleep_ms(50);
     }
 
-    clear_interrupt();
-    clear_screen();
-    enable_cursor(13, 15);
+    anim_end();
     free(heat);
 }
 REGISTER_COMMAND("fire", cmd_fire, 1);

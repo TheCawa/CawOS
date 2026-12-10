@@ -1,13 +1,10 @@
 #include "commands.h"
+#include "anim.h"
 #include "drivers/io.h"
 #include "drivers/screen.h"
 #include "libc/interrupt_state.h"
 #include "libc/random.h"
-#include "libc/string.h"
 #include "libc/timer.h"
-#include "kernel/interrupt.h"
-#include "libc/keyboard_map.h"
-#include "kernel/idt.h"
 
 #define MAX_COLS 256
 #define MAX_ROWS 128
@@ -41,12 +38,12 @@ typedef struct {
 static snowflake_t flakes[MAX_FLAKES];
 static snow_scheme_t current_scheme;
 
-char get_snow_symbol() {
+static char get_snow_symbol(void) {
     const char symbols[] = "*.o+";
     return symbols[rand(0, 3)];
 }
 
-void spawn_flake(int idx, int cols) {
+static void spawn_flake(int idx, int cols) {
     flakes[idx].x = rand(0, cols - 1);
     flakes[idx].y = -rand(0, 5);
     flakes[idx].speed = rand(1, 3);
@@ -56,12 +53,12 @@ void spawn_flake(int idx, int cols) {
     flakes[idx].active = 1;
 }
 
-void init_snow(int scheme_idx) {
+static void init_snow(int scheme_idx) {
     int cols = screen_get_cols();
     int rows = screen_get_rows();
     if (cols > MAX_COLS) cols = MAX_COLS;
     if (rows > MAX_ROWS) rows = MAX_ROWS;
-    if (scheme_idx < 0 || scheme_idx >= SCHEME_COUNT) {
+    if (scheme_idx < 0 || scheme_idx >= (int)SCHEME_COUNT) {
         scheme_idx = 0;
     }
     current_scheme = schemes[scheme_idx];
@@ -70,11 +67,11 @@ void init_snow(int scheme_idx) {
     }
 }
 
-void clear_cell_snow(int x, int y) {
+static void clear_cell_snow(int x, int y) {
     print_char_at(' ', y, x, current_scheme.bg);
 }
 
-void render_frame_snow() {
+static void render_frame_snow(void) {
     int rows = screen_get_rows();
     int cols = screen_get_cols();
     if (cols > MAX_COLS) cols = MAX_COLS;
@@ -107,44 +104,27 @@ void render_frame_snow() {
     }
 }
 
-int parse_scheme_snow(char* args) {
-    if (!args || args[0] == '\0') return 0;
-    while (*args == ' ') args++;
-    if (strcmp(args, "-white") == 0 || strcmp(args, "-w") == 0) return 0;
-    if (strcmp(args, "-blue") == 0 || strcmp(args, "-b") == 0) return 1;
-    if (strcmp(args, "-gold") == 0 || strcmp(args, "-g") == 0) return 2;
-    if (strcmp(args, "-pink") == 0 || strcmp(args, "-p") == 0) return 3;
-    if (strcmp(args, "-night") == 0 || strcmp(args, "-n") == 0) return 4;
-    int scheme = 0;
-    for (int i = 0; args[i] >= '0' && args[i] <= '9'; i++) {
-        scheme = scheme * 10 + (args[i] - '0');
-    }
-    if (scheme >= 0 && scheme < SCHEME_COUNT) {
-        return scheme;
-    }
-    return 0;
-}
+static const anim_scheme_option_t scheme_options[] = {
+    {"-white", 'w', 0},
+    {"-blue", 'b', 1},
+    {"-gold", 'g', 2},
+    {"-pink", 'p', 3},
+    {"-night", 'n', 4},
+};
 
 void cmd_snow(char* args, int* row) {
     (void)row;
-    int scheme = parse_scheme_snow(args);
-    clear_screen();
-    disable_cursor();
+    int scheme = anim_parse_scheme(args, scheme_options,
+                                   sizeof(scheme_options) / sizeof(scheme_options[0]),
+                                   SCHEME_COUNT, 0);
     init_snow(scheme);
+    anim_begin();
     while (!is_interrupt_requested()) {
         render_frame_snow();
-        if (key_queue_head != key_queue_tail) {
-            unsigned char scancode = key_queue[key_queue_head];
-            if (!(scancode & 0x80) && scancode == ESC) {
-                break;
-            }
-            key_queue_head = (key_queue_head + 1) % KEY_QUEUE_SIZE;
-        }
+        if (anim_key_escape()) break;
         sleep_ms(40);
     }
-    clear_interrupt();
-    clear_screen();
-    enable_cursor(13, 15);
+    anim_end();
 }
 
 REGISTER_COMMAND("snow", cmd_snow, 1);

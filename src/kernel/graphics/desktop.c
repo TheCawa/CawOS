@@ -77,7 +77,7 @@ void desktop_damage_taskbar(void) {
     }
 }
 
-static void dset_pixel(int x, int y, uint32_t color) {
+void gui_put_pixel_shadow(int x, int y, uint32_t color) {
     if (x < 0 || x >= (int)g_width || y < 0 || y >= (int)g_height) return;
     if (!gui_in_clip(x, y)) return;
     uint32_t bpp = g_bpp / 8;
@@ -88,6 +88,10 @@ static void dset_pixel(int x, int y, uint32_t color) {
         uint8_t b = color & 0xFF, g = (color >> 8) & 0xFF, r = (color >> 16) & 0xFF;
         *((uint16_t*)(g_shadow + off)) = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
     }
+}
+
+static void dset_pixel(int x, int y, uint32_t color) {
+    gui_put_pixel_shadow(x, y, color);
 }
 
 static void drect(int x, int y, int w, int h, uint32_t c) {

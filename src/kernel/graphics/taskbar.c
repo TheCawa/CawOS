@@ -21,28 +21,9 @@ void taskbar_init() {
 }
 
 static void draw_rect(int x, int y, int width, int height, uint32_t color) {
-    uint32_t bpp = g_bpp / 8;
     for (int dy = 0; dy < height; dy++) {
         for (int dx = 0; dx < width; dx++) {
-            int px = x + dx, py = y + dy;
-            if (px >= 0 && px < (int)g_width && py >= 0 && py < (int)g_height) {
-                uint32_t off = py * g_pitch + px * bpp;
-                if (!gui_in_clip(px, py)) continue;
-                if (bpp == 4) {
-                    *((uint32_t*)(g_shadow + off)) = color;
-                } else if (bpp == 3) {
-                    g_shadow[off] = (color >> 0) & 0xFF;
-                    g_shadow[off+1] = (color >> 8) & 0xFF;
-                    g_shadow[off+2] = (color >> 16) & 0xFF;
-                } else if (bpp == 2) {
-                    // rgb555: RRRRRGGGGGGBBBBB
-                    uint8_t b = (color >> 0) & 0xFF;
-                    uint8_t g = (color >> 8) & 0xFF;
-                    uint8_t r = (color >> 16) & 0xFF;
-                    uint16_t rgb555 = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
-                    *((uint16_t*)(g_shadow + off)) = rgb555;
-                }
-            }
+            gui_put_pixel_shadow(x + dx, y + dy, color);
         }
     }
 }
@@ -50,7 +31,6 @@ static void draw_rect(int x, int y, int width, int height, uint32_t color) {
 static void draw_text(const char* text, int x, int y, uint32_t fg, uint32_t bg) {
     const font_t* f = font_get_current();
     if (!f) return;
-    uint32_t bpp = g_bpp / 8;
     int tx = x;
     int cw = (int)f->width, ch = (int)f->height;
     for (int i = 0; text[i]; i++) {
@@ -60,17 +40,9 @@ static void draw_text(const char* text, int x, int y, uint32_t fg, uint32_t bg) 
         for (int row = 0; row < ch; row++) {
             unsigned char line = glyph[row];
             for (int col = 0; col < cw && col < 8; col++) {
-                int px = tx + col, py = y + row;
-                if (px < 0 || px >= (int)g_width || py < 0 || py >= (int)g_height) continue;
-                if (!gui_in_clip(px, py)) continue;
                 int is_fg = (line & (0x80 >> col));
                 if (!is_fg && bg == COLOR_TRANSPARENT) continue;
-                uint32_t color = is_fg ? fg : bg;
-                uint32_t off = (uint32_t)py * g_pitch + (uint32_t)px * bpp;
-                if (bpp == 4) *((uint32_t*)(g_shadow + off)) = color;
-                else if (bpp == 3) { g_shadow[off] = color & 0xFF; g_shadow[off+1] = (color >> 8) & 0xFF; g_shadow[off+2] = (color >> 16) & 0xFF; }
-                else { uint8_t b = color & 0xFF, g = (color >> 8) & 0xFF, r = (color >> 16) & 0xFF;
-                       *((uint16_t*)(g_shadow + off)) = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)); }
+                gui_put_pixel_shadow(tx + col, y + row, is_fg ? fg : bg);
             }
         }
         tx += cw;

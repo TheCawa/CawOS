@@ -28,6 +28,8 @@ static inline int gui_in_clip(int x, int y) {
     return x >= gui_clip_x0 && x < gui_clip_x1 && y >= gui_clip_y0 && y < gui_clip_y1;
 }
 
+void gui_put_pixel_shadow(int x, int y, uint32_t color);
+
 void taskbar_init(void);
 void taskbar_draw(void);
 void taskbar_handle_click(int x, int y);

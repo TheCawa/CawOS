@@ -22,24 +22,7 @@ static uint32_t g_last_click_tick = 0;
 static int g_last_click_x = 0, g_last_click_y = 0;
 
 static inline void win_put_pixel_internal(int x, int y, uint32_t color) {
-    if (x < 0 || x >= (int)g_width || y < 0 || y >= (int)g_height) return;
-    uint32_t bpp = g_bpp / 8;
-    uint32_t off = y * g_pitch + x * bpp;
-    if (!gui_in_clip(x, y)) return;
-
-    if (bpp == 4) {
-        *((uint32_t*)(g_shadow + off)) = color;
-    } else if (bpp == 3) {
-        g_shadow[off]   = (color >> 0)  & 0xFF;
-        g_shadow[off+1] = (color >> 8)  & 0xFF;
-        g_shadow[off+2] = (color >> 16) & 0xFF;
-    } else if (bpp == 2) {
-        uint8_t b = (color >> 0) & 0xFF;
-        uint8_t g = (color >> 8) & 0xFF;
-        uint8_t r = (color >> 16) & 0xFF;
-        uint16_t rgb555 = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
-        *((uint16_t*)(g_shadow + off)) = rgb555;
-    }
+    gui_put_pixel_shadow(x, y, color);
 }
 
 static void win_draw_rect(int x, int y, int width, int height, uint32_t color) {
@@ -172,11 +155,6 @@ void window_draw_line(window_t* win, int local_x1, int local_y1, int local_x2, i
             y1 += sy;
         }
     }
-}
-
-void window_manager_init() {
-    memset(window_pool, 0, sizeof(window_pool));
-    next_window_id = 1;
 }
 
 window_t* window_create(const char* title, int x, int y, int w, int h, void (*draw_cb)(window_t*, int, int, int, int)) {

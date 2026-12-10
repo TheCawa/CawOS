@@ -147,8 +147,3 @@ void ac97_play_pcm(uint8_t* data, uint32_t size) {
     nabm_write16(AC97_PO_SR, 0x1E);
     nabm_write8(AC97_PO_CR, AC97_CR_RPBM | AC97_CR_IOCE);
 }
-
-void ac97_stop() {
-    if (!ac97_ready) return;
-    nabm_write8(AC97_PO_CR, 0);
-}

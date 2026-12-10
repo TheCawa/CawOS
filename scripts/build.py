@@ -21,6 +21,7 @@ CC = "i686-elf-gcc"
 LD = "i686-elf-ld"
 OBJCOPY = "i686-elf-objcopy"
 NASM = "nasm"
+QEMU_IMG = "qemu-img"
 
 CFLAGS = [
     "-march=i486", "-ffreestanding", "-fno-pie", "-fno-stack-protector",
@@ -75,6 +76,11 @@ def run(cmd, cwd=None, check=True):
 
 def ensure_dir(path):
     path.mkdir(parents=True, exist_ok=True)
+
+
+def read_fs_config():
+    path = ROOT / "include" / "fs_config.h"
+    return path.read_text() if path.exists() else ""
 
 
 def clean_build_dir():
@@ -212,19 +218,25 @@ def compile_recovery():
     print_step("RECOVERY", "Compiling recovery module...")
     ensure_dir(RECOVERY_DIR)
     recovery_c = ROOT / "src" / "recovery" / "recovery.c"
+    recovery_entry_c = ROOT / "src" / "recovery" / "recovery_entry.c"
+
     if not recovery_c.exists():
         raise FileNotFoundError(f"Recovery source not found: {recovery_c}")
-    
+
     recovery_o = RECOVERY_DIR / "recovery.o"
+    recovery_entry_o = RECOVERY_DIR / "recovery_entry.o"
+
     run([CC] + CFLAGS + ["-c", str(recovery_c), "-o", str(recovery_o)])
+    run([CC] + CFLAGS + ["-c", str(recovery_entry_c), "-o", str(recovery_entry_o)])
     print(f"  {Colors.GREEN}✓{Colors.RESET} recovery.o")
-    
+    print(f"  {Colors.GREEN}✓{Colors.RESET} recovery_entry.o")
+
     font_obj = BUILD_DIR / "libc" / "font.o"
     if not font_obj.exists():
         raise FileNotFoundError(f"Font object not found: {font_obj}")
     
     recovery_elf = RECOVERY_DIR / "recovery.elf"
-    run([LD] + LDFLAGS + ["--start-group", str(recovery_o), str(font_obj),
+    run([LD] + LDFLAGS + ["--start-group", str(recovery_entry_o), str(recovery_o), str(font_obj),
                           "--end-group", "-o", str(recovery_elf)])
     run([OBJCOPY, "-O", "binary", str(recovery_elf), str(BUILD_DIR / "recovery.bin")])
     print(f"  {Colors.GREEN}✓{Colors.RESET} recovery.bin")
@@ -235,7 +247,8 @@ def link_kernel():
     core_objs = [BUILD_DIR / "kernel_entry.o", BUILD_DIR / "interrupt.o"]
     for obj in sorted(BUILD_DIR.rglob("*.o")):
         name = obj.name
-        if name in {"kernel_entry.o", "interrupt.o", "recovery.o"}:
+        if name in {"kernel_entry.o", "interrupt.o",
+                    "recovery.o", "recovery_entry.o"}:
             continue
         if obj not in core_objs:
             core_objs.append(obj)
@@ -257,7 +270,7 @@ def copy_apps():
     print(f"  {Colors.GREEN}✓{Colors.RESET} Applications copied")
 
 
-def build_image():
+def build_image(max_files, size_mb):
     print_step("IMAGE", "Creating CawOS.img...")
     kernel_bin = BUILD_DIR / "kernel.bin"
     recovery_bin = BUILD_DIR / "recovery.bin"
@@ -285,8 +298,33 @@ def build_image():
          str(kernel_bin),
          str(recovery_bin),
          str(APPS_BUILD),
-         str(ROOT / "CawOS.img")])
+         str(ROOT / "CawOS.img"),
+         str(size_mb), str(max_files)])
     print(f"  {Colors.GREEN}✓{Colors.RESET} CawOS.img created")
+
+
+def convert_to_qcow2(keep_raw=False, disk_size_mb=256):
+    raw = ROOT / "CawOS.img"
+    qcow = ROOT / "CawOS.qcow2"
+    if shutil.which(QEMU_IMG) is None:
+        raise RuntimeError("qemu-img not found in PATH (required for --qcow2)")
+
+    print_step("IMAGE", "Converting CawOS.img to qcow2...")
+    if qcow.exists():
+        qcow.unlink()
+    run([QEMU_IMG, "convert", "-O", "qcow2", str(raw), str(qcow)])
+
+    raw_size = raw.stat().st_size
+    if disk_size_mb > 0 and disk_size_mb * 1024 * 1024 > raw_size:
+        run([QEMU_IMG, "resize", str(qcow), f"{disk_size_mb}M"])
+        print(f"  {Colors.GRAY}virtual size:{Colors.RESET} {disk_size_mb} MB")
+
+    qcow_size = qcow.stat().st_size
+    print(f"  {Colors.GRAY}raw:{Colors.RESET}   {raw_size:,} bytes")
+    print(f"  {Colors.GRAY}qcow2:{Colors.RESET} {qcow_size:,} bytes on disk")
+    if not keep_raw:
+        raw.unlink()
+        print(f"  {Colors.GRAY}raw image removed (use --keep-raw to keep it){Colors.RESET}")
 
 
 def main():
@@ -294,6 +332,16 @@ def main():
     parser = argparse.ArgumentParser(description="Build CawOS")
     parser.add_argument("--clean", action="store_true", help="Clean build directory first")
     parser.add_argument("--no-programs", action="store_true", help="Skip compiling user ELF programs")
+    parser.add_argument("--qcow2", action="store_true",
+                        help="Convert CawOS.img to a small CawOS.qcow2 after build")
+    parser.add_argument("--keep-raw", action="store_true",
+                        help="Keep CawOS.img when --qcow2 is used")
+    parser.add_argument("--max-files", type=int, default=4096,
+                        help="Number of file table entries (default: 4096)")
+    parser.add_argument("--size", type=int, default=32,
+                        help="Image (and CawFS volume) size in MB (default: 32)")
+    parser.add_argument("--qcow2-size", type=int, default=0,
+                        help="Grow the virtual disk of CawOS.qcow2 to N MB (default: 0 = same as the image)")
     parser.add_argument("-j", "--jobs", type=int, default=multiprocessing.cpu_count(),
                         help=f"Number of parallel jobs (default: {multiprocessing.cpu_count()})")
     args = parser.parse_args()
@@ -317,11 +365,29 @@ def main():
         compile_asm()
         compile_kernel_c(args.jobs)
         compile_recovery()
-        link_kernel()
         copy_apps()
-        build_image()
-        
-        print(f"\n{Colors.GREEN}{Colors.BOLD}✓ SUCCESS{Colors.RESET} {Colors.GREEN}CawOS.img is ready!{Colors.RESET}\n")
+
+        # The FS layout depends on the kernel size, while the kernel needs the
+        # generated fs_config.h. Rebuild until the layout stops moving.
+        previous_config = read_fs_config()
+        for attempt in range(3):
+            link_kernel()
+            build_image(args.max_files, args.size)
+            current_config = read_fs_config()
+            if current_config == previous_config:
+                break
+            if attempt == 2:
+                print(f"{Colors.YELLOW}Warning: FS layout did not stabilize after 3 passes{Colors.RESET}")
+                break
+            print_step("IMAGE", "FS layout changed, rebuilding kernel...")
+            previous_config = current_config
+            compile_kernel_c(args.jobs)
+
+        if args.qcow2:
+            convert_to_qcow2(keep_raw=args.keep_raw, disk_size_mb=args.qcow2_size)
+
+        image_name = "CawOS.qcow2" if args.qcow2 else "CawOS.img"
+        print(f"\n{Colors.GREEN}{Colors.BOLD}✓ SUCCESS{Colors.RESET} {Colors.GREEN}{image_name} is ready!{Colors.RESET}\n")
     except RuntimeError as e:
         print(f"\n{Colors.RED}{Colors.BOLD}✗ ERROR{Colors.RESET} {Colors.RED}{e}{Colors.RESET}\n")
         sys.exit(1)

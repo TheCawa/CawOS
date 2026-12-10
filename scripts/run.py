@@ -9,16 +9,25 @@ import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-IMAGE = ROOT / "CawOS.img"
+RAW_IMAGE = ROOT / "CawOS.img"
+QCOW2_IMAGE = ROOT / "CawOS.qcow2"
 DEFAULT_LOG = ROOT / "serial.log"
 
 QEMU = "qemu-system-i386"
 
 
-def build_qemu_args(args):
+def find_image():
+    if RAW_IMAGE.exists():
+        return RAW_IMAGE, "raw"
+    if QCOW2_IMAGE.exists():
+        return QCOW2_IMAGE, "qcow2"
+    return None, None
+
+
+def build_qemu_args(args, image, image_format):
     qemu_args = [
         QEMU,
-        "-drive", f"format=raw,file={IMAGE},if=ide,index=0,media=disk",
+        "-drive", f"format={image_format},file={image},if=ide,index=0,media=disk",
         "-m", str(args.memory),
         "-vga", "std",
         "-serial", args.serial,
@@ -70,14 +79,24 @@ def main():
     parser.add_argument("--no-audio", action="store_true", help="Disable AC97 audio")
     parser.add_argument("--timeout", type=float, default=0, help="Run for N seconds then terminate (0 = run forever)")
     parser.add_argument("--log", type=str, default=str(DEFAULT_LOG), help="Serial log file for timeout mode")
+    parser.add_argument("--image", help="Image to boot (default: auto-detect CawOS.img / CawOS.qcow2)")
     parser.add_argument("--extra", nargs="*", help="Extra QEMU arguments")
     args = parser.parse_args()
 
-    if not IMAGE.exists():
-        print(f"[ERROR] {IMAGE} not found! Run scripts/build.py first.")
+    if args.image:
+        image = Path(args.image)
+        image_format = "qcow2" if image.suffix.lower() == ".qcow2" else "raw"
+        if not image.exists():
+            print(f"[ERROR] Image not found: {image}")
+            sys.exit(1)
+    else:
+        image, image_format = find_image()
+    if image is None:
+        print(f"[ERROR] Neither {RAW_IMAGE.name} nor {QCOW2_IMAGE.name} found! "
+              f"Run scripts/build.py first.")
         sys.exit(1)
 
-    qemu_args = build_qemu_args(args)
+    qemu_args = build_qemu_args(args, image, image_format)
 
     if args.timeout > 0:
         sys.exit(run_with_timeout(qemu_args, args.timeout, args.log))

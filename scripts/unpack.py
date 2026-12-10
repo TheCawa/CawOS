@@ -1,10 +1,39 @@
 import os
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 
 SECTOR_SIZE = 512
 FILE_STRUCT_SIZE = 76
 STRUCT_FORMAT = '<32s32sHHIBBBB'
+QCOW2_MAGIC = b'QFI\xfb'
+
+
+def prepare_image(image_path):
+    """Return (raw_path, temp_path). Convert qcow2 via qemu-img if needed."""
+    with open(image_path, 'rb') as f:
+        magic = f.read(4)
+    if magic != QCOW2_MAGIC:
+        return image_path, None
+
+    qemu_img = shutil.which("qemu-img")
+    if not qemu_img:
+        print("Error: image is qcow2, but qemu-img is not in PATH")
+        return None, None
+
+    fd, temp_path = tempfile.mkstemp(prefix="cawos_unpack_", suffix=".raw")
+    os.close(fd)
+    print(f"Converting qcow2 to raw for extraction: {image_path}")
+    try:
+        subprocess.run([qemu_img, "convert", "-O", "raw", image_path, temp_path],
+                       check=True)
+    except Exception:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise
+    return temp_path, temp_path
 
 def parse_fs_config(config_path="include/fs_config.h"):
     config = {}
@@ -34,8 +63,10 @@ def unpack_image(image_path="CawOS.img", output_dir="extracted", config_path="in
     FS_TABLE_SECTORS = config.get('FS_TABLE_SECTORS', 4)
     CAWFAT_SECTORS = config.get('CAWFAT_SECTORS', 1)
     DATA_REGION_START = config.get('DATA_REGION_START', 596)
-    MAX_FILES = config.get('MAX_FILES', 24)
+    MAX_FILES = config.get('MAX_FILES', 4096)
     MAX_CLUSTERS = config.get('MAX_CLUSTERS', 256)
+    CLUSTER_SECTORS = config.get('CLUSTER_SECTORS', 1)
+    CLUSTER_SIZE = CLUSTER_SECTORS * SECTOR_SIZE
     print(f"Config loaded from {config_path}:")
     print(f"  FS_TABLE_LBA: {FS_TABLE_LBA}")
     print(f"  FS_TABLE_SECTORS: {FS_TABLE_SECTORS}")
@@ -43,10 +74,14 @@ def unpack_image(image_path="CawOS.img", output_dir="extracted", config_path="in
     print(f"  DATA_REGION_START: {DATA_REGION_START}")
     print(f"  MAX_FILES: {MAX_FILES}")
     print(f"  MAX_CLUSTERS: {MAX_CLUSTERS}")
+    print(f"  CLUSTER_SIZE: {CLUSTER_SIZE}")
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
     print(f"\nOpening image to extract (CawFS v2): {image_path}")
-    with open(image_path, 'rb') as f:
+    raw_image_path, temp_image = prepare_image(image_path)
+    if raw_image_path is None:
+        return False
+    with open(raw_image_path, 'rb') as f:
         f.seek(FS_TABLE_LBA * SECTOR_SIZE)
         table_data = f.read(MAX_FILES * FILE_STRUCT_SIZE)
         cawfat_lba = FS_TABLE_LBA + FS_TABLE_SECTORS
@@ -106,14 +141,16 @@ def unpack_image(image_path="CawOS.img", output_dir="extracted", config_path="in
                 curr_cluster = item['first_cluster']
                 bytes_left = item['size']
                 while curr_cluster != 0xFFFF and bytes_left > 0 and curr_cluster < MAX_CLUSTERS:
-                    f.seek((DATA_REGION_START + curr_cluster) * SECTOR_SIZE)
-                    chunk = f.read(min(bytes_left, SECTOR_SIZE))
+                    f.seek((DATA_REGION_START + curr_cluster * CLUSTER_SECTORS) * SECTOR_SIZE)
+                    chunk = f.read(min(bytes_left, CLUSTER_SIZE))
                     file_data += chunk
                     bytes_left -= len(chunk)
                     curr_cluster = cawfat[curr_cluster]
                 with open(out_path, 'wb') as out_file:
                     out_file.write(file_data)
                 print(f"  Extracted: {out_path} ({item['size']} bytes)")
+    if temp_image and os.path.exists(temp_image):
+        os.remove(temp_image)
     print("\nUnpacking completed successfully!")
     return True
 

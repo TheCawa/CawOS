@@ -1,7 +1,5 @@
 #include "drivers/serial.h"
 #include "drivers/io.h"
-#include "libc/format.h"
-#include <stdarg.h>
 
 int g_serial_mirror_enabled = 0;
 
@@ -32,27 +30,12 @@ void serial_puts(uint16_t port, const char* str) {
     }
 }
 
-void serial_printf(uint16_t port, const char* fmt, ...) {
-    char buf[256];
-    va_list args;
-    va_start(args, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, args);
-    va_end(args);
-    serial_puts(port, buf);
-}
-
 int serial_has_data(uint16_t port) {
     return port_byte_in(port + 5) & 0x01;
 }
 
 char serial_read(uint16_t port) {
     return (char)port_byte_in(port);
-}
-
-void serial_flush(uint16_t port) {
-    while (serial_has_data(port)) {
-        (void)serial_read(port);
-    }
 }
 
 void serial_mirror_line(const char* str) {

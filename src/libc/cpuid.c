@@ -1,5 +1,6 @@
 #include "libc/cpuid.h"
 #include "libc/string.h"
+#include <stdint.h>
 
 const cpuid_legacy_brand_entry cpuid_legacy_brand_table[] = {
     { "GenuineIntel", 4,  CPUID_ANY, CPUID_ANY, "Intel 486 family" },
@@ -205,16 +206,6 @@ static int cpuid_find_legacy_brand(const char** out_brand) {
     return 0;
 }
 
-const char* cpuid_lookup_legacy_brand(void) {
-    const char* brand;
-
-    if (cpuid_find_legacy_brand(&brand)) {
-        return brand;
-    }
-
-    return "Unknown CPU";
-}
-
 static void normalize_brand(char* buf) {
     int start = 0;
 
@@ -303,6 +294,14 @@ int cpuid_get_brand(char* buf) {
     return CPUID_BRAND_NOT_FOUND;
 }
 
+int cpuid_has_mtrr(void) {
+    uint32_t eax, ebx, ecx, edx;
+    __asm__ volatile("cpuid" 
+                     : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                     : "a"(1));
+    return (edx & (1 << 12)) != 0;
+}
+
 int cpuid_is_hypervisor(void) {
     unsigned int max_basic = cpuid_max_basic();
 
@@ -338,38 +337,4 @@ void cpuid_hypervisor_signature(char* buf) {
     put_le_bytes(edx, buf + 8);
 
     buf[12] = '\0';
-}
-
-void get_cpu_info(char* out_str) {
-    unsigned int regs[4];
-
-    cpuid_raw(0x80000000u, 0, &regs[0], 0, 0, 0);
-
-    if (regs[0] >= 0x80000004u) {
-        for (unsigned int i = 0; i < 3; i++) {
-            cpuid_raw(
-                0x80000002u + i,
-                0,
-                &regs[0],
-                &regs[1],
-                &regs[2],
-                &regs[3]
-            );
-
-            ((unsigned int*)out_str)[i * 4 + 0] = regs[0];
-            ((unsigned int*)out_str)[i * 4 + 1] = regs[1];
-            ((unsigned int*)out_str)[i * 4 + 2] = regs[2];
-            ((unsigned int*)out_str)[i * 4 + 3] = regs[3];
-        }
-
-        out_str[47] = '\0';
-    } else {
-        cpuid_raw(0, 0, &regs[0], &regs[1], &regs[2], &regs[3]);
-
-        ((unsigned int*)out_str)[0] = regs[1];
-        ((unsigned int*)out_str)[1] = regs[3];
-        ((unsigned int*)out_str)[2] = regs[2];
-
-        out_str[12] = '\0';
-    }
 }

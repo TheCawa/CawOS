@@ -16,9 +16,9 @@ typedef struct {
 
 extern ata_device_t ata_devices[4];
 
-void ata_init();
-
 ata_status_t ata_read_sectors(uint8_t dev_id, uint32_t lba, uint8_t count, uint8_t* buffer);
 ata_status_t ata_write_sectors(uint8_t dev_id, uint32_t lba, uint8_t count, const uint8_t* buffer);
+/* Query the drive capacity in 28-bit LBA sectors. */
+ata_status_t ata_identify(uint8_t dev_id, uint32_t* sectors, uint8_t* lba48);
 
 #endif
